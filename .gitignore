@@ -34,3 +34,6 @@ wandb/
 
 # Cache Unihan của web/make_hanviet.py
 web/.unihan_vietnamese.txt
+
+# Cache kết quả LLM của web/llm.py
+web/.llm_cache.json

@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from web.evaluate import evaluate, load_gold
+from web.llm import LLMError
 from web.pipeline import DEVICE, NER_MODELS, SEGMENTERS, Pipeline
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -83,10 +84,16 @@ def analyze(req: AnalyzeRequest):
         raise HTTPException(400, "Chưa nhập văn bản")
     if len(text) > MAX_INPUT:
         raise HTTPException(413, f"Văn bản quá dài (>{MAX_INPUT} chữ)")
-    return pipeline.run(text, req.segmenter, req.models, req.simplify)
+    try:
+        return pipeline.run(text, req.segmenter, req.models, req.simplify)
+    except LLMError as e:
+        raise HTTPException(502, str(e))
 
 
 @app.post("/api/evaluate")
 def evaluate_gold(req: EvaluateRequest):
     _check(req.segmenter, req.models)
-    return evaluate(pipeline, req.segmenter, req.models, req.simplify)
+    try:
+        return evaluate(pipeline, req.segmenter, req.models, req.simplify)
+    except LLMError as e:
+        raise HTTPException(502, str(e))

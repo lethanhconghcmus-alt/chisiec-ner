@@ -36,6 +36,9 @@ DEVICE = torch.device("mps" if torch.backends.mps.is_available()
                       else "cuda" if torch.cuda.is_available() else "cpu")
 os.environ.setdefault("DEVICE", str(DEVICE))  # API predictor đọc DEVICE lúc import
 from api.predictor import NER_MODELS as API_MODELS, available_models, get_predictor  # noqa: E402
+from web.llm import LLM_MODELS, LLM_WINDOW, available_llms, make_tag_fn  # noqa: E402
+from web.market import MARKET_MODELS, available_market, load_market  # noqa: E402
+from web.vote import vote  # noqa: E402
 
 SENT_END = "。？！；?!;"
 KEEP_PUNCT = set("，。：；？！、")  # bỏ ngoặc/nháy model sinh ra (hay lệch cặp)
@@ -59,6 +62,21 @@ NER_MODELS = {name: {"name": API_MODEL_NAMES.get(name, name), "desc": API_MODELS
               for name in available_models()}
 NER_MODELS["guwen-ner"] = {"name": "guwen-ner (công khai)", "hf": "ethanyt/guwen-ner",
                            "desc": "ethanyt/guwen-ner — chỉ NOUN (tên riêng) / BOOK, argmax (HF không kèm CRF)"}
+# Công cụ công khai khác (web/market.py)
+for _id in available_market():
+    NER_MODELS[_id] = {"name": MARKET_MODELS[_id]["name"], "market": True, "desc": MARKET_MODELS[_id]["desc"]}
+# LLM gốc qua API (few-shot) — chỉ hiện model của dịch vụ đã có key, xem web/llm.py
+for _id in available_llms():
+    NER_MODELS[_id] = {"name": LLM_MODELS[_id]["name"], "llm": True,
+                       "desc": LLM_MODELS[_id]["desc"] + " (gọi API, chậm)"}
+# Voting 2/3 giữa 3 model encoder+CRF, mỗi model với cách đổi phồn/giản thể tốt nhất của nó
+# trên gold gõ tay (GuwenBERT đổi sang giản thể, hai model DVSKTT giữ phồn thể). Xem web/vote.py.
+VOTE_MEMBERS = [("guwenbert-crf-tq", True), ("sikubert-crf-dvsktt", False), ("gujiroberta-crf-dvsktt", False)]
+VOTE_MIN = 2
+if all(m in NER_MODELS for m, _ in VOTE_MEMBERS):
+    NER_MODELS["vote"] = {"name": "Voting 2/3", "vote": True,
+                          "desc": "Giữ thực thể khi >= 2/3 model (GuwenBERT·giản thể, SikuBERT, GujiRoBERTa) "
+                                  "đoán trùng biên; nhãn theo đa số. Bỏ qua tuỳ chọn đổi giản thể."}
 # nhãn của guwen-ner → nhãn hiển thị
 GUWEN_NER_LABELS = {"NOUN_OTHER": "NOUN", "NOUN_BOOKNAME": "BOOK"}
 
@@ -174,6 +192,24 @@ class NERTagger:
         return result
 
 
+class VoteTagger:
+    """Chạy từng model thành viên rồi bỏ phiếu theo span (web/vote.py) trên từng câu."""
+
+    def __init__(self, members: List[Tuple[NERTagger, bool]], min_votes: int):
+        self.members = members
+        self.min_votes = min_votes
+
+    def predict(self, sentences: List[str], simplify: bool = False) -> List[List[Dict]]:
+        outs = [t.predict(sentences, simp) for t, simp in self.members]
+        result = []
+        for s, spans in zip(sentences, zip(*outs)):
+            voted = vote(list(spans), self.min_votes)
+            for e in voted:
+                e["text"] = s[e["start"]:e["end"]]
+            result.append(voted)
+        return result
+
+
 def _first_subtoken_labels(enc, texts: List[str], pred: List[List[int]], id2label) -> List[List[str]]:
     result = []
     for b, t in enumerate(texts):
@@ -253,9 +289,20 @@ class Pipeline:
 
     def tagger(self, name: str) -> NERTagger:
         cfg = NER_MODELS[name]
+        if cfg.get("vote"):
+            # nạp thành viên ngoài khoá (mỗi lần gọi self.tagger tự lấy khoá)
+            members = [(self.tagger(m), simp) for m, simp in VOTE_MEMBERS]
+            with self._lock:
+                return self._taggers.setdefault(name, VoteTagger(members, VOTE_MIN))
         with self._lock:
             if name not in self._taggers:
-                if "hf" in cfg:
+                if cfg.get("llm"):
+                    self._taggers[name] = NERTagger(make_tag_fn(name), LLM_WINDOW + 2)
+                elif cfg.get("market"):
+                    m = MARKET_MODELS[name]
+                    self._taggers[name] = NERTagger(load_market(name, DEVICE), m["max_len"],
+                                                    always_simplify=m.get("simplify", False))
+                elif "hf" in cfg:
                     self._taggers[name] = load_guwen_ner(cfg["hf"])
                 else:
                     self._taggers[name] = load_api_model(name)
