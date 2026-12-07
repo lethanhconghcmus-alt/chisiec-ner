@@ -288,3 +288,14 @@ Set `"auto_segment": false` to keep the input punctuation (split on newlines and
   labels of the following characters stay aligned
 - Model weights are loaded from a mounted volume - not included in this repository (see GitHub Releases)
 - Repository contains only code and lightweight artifacts
+
+## NER Y học cổ truyền (YHCT)
+
+Web (`python3 -m uvicorn web.app:app --port 8000`) có ô **Lĩnh vực → Y học cổ truyền**. Ba nhãn:
+`ZP` vị thuốc · `ZF` phương thuốc · `ZB` bệnh / chứng / triệu chứng (gộp ZD+ZZ+ZS vì LLM bất đồng nhiều ở ranh giới ba nhãn này).
+
+- Gán nhãn bằng LLM few-shot qua OpenRouter (`web/llm.py`): DeepSeek V4 Flash, Qwen3.6-27B, GLM-4.7 Flash,
+  cộng **Voting 2/3 · YHCT** (`web/vote.py`, giữ span khi ≥ 2/3 model trùng biên).
+- Cần key OpenRouter: biến môi trường `OPENROUTER_API_KEY` hoặc file `~/.config/chisiec-ner/openrouter_key`.
+  Không có key thì các model YHCT tự ẩn. Kết quả được cache ở `web/.llm_cache.json` (đã gitignore).
+- Chưa có true label YHCT nên tab “Chấm trên gold” bị tắt cho lĩnh vực này; kết quả cần kiểm tay.

@@ -68,15 +68,22 @@ for _id in available_market():
 # LLM gốc qua API (few-shot) — chỉ hiện model của dịch vụ đã có key, xem web/llm.py
 for _id in available_llms():
     NER_MODELS[_id] = {"name": LLM_MODELS[_id]["name"], "llm": True,
+                       "domain": LLM_MODELS[_id].get("domain", "su"),
                        "desc": LLM_MODELS[_id]["desc"] + " (gọi API, chậm)"}
 # Voting 2/3 giữa 3 model encoder+CRF, mỗi model với cách đổi phồn/giản thể tốt nhất của nó
 # trên gold gõ tay (GuwenBERT đổi sang giản thể, hai model DVSKTT giữ phồn thể). Xem web/vote.py.
 VOTE_MEMBERS = [("guwenbert-crf-tq", True), ("sikubert-crf-dvsktt", False), ("gujiroberta-crf-dvsktt", False)]
 VOTE_MIN = 2
 if all(m in NER_MODELS for m, _ in VOTE_MEMBERS):
-    NER_MODELS["vote"] = {"name": "Voting 2/3", "vote": True,
+    NER_MODELS["vote"] = {"name": "Voting 2/3", "vote": True, "members": VOTE_MEMBERS, "min_votes": VOTE_MIN,
                           "desc": "Giữ thực thể khi >= 2/3 model (GuwenBERT·giản thể, SikuBERT, GujiRoBERTa) "
                                   "đoán trùng biên; nhãn theo đa số. Bỏ qua tuỳ chọn đổi giản thể."}
+# NER YHCT (ZP/ZF/ZB): bỏ phiếu 2/3 giữa các LLM YHCT đang có key. Cần >= 2 model.
+YHCT_MEMBERS = [(m, False) for m in NER_MODELS if NER_MODELS[m].get("domain") == "yhct"]
+if len(YHCT_MEMBERS) >= 2:
+    NER_MODELS["vote-yhct"] = {"name": "Voting 2/3 · YHCT", "vote": True, "domain": "yhct",
+                               "members": YHCT_MEMBERS, "min_votes": min(2, len(YHCT_MEMBERS)),
+                               "desc": f"Giữ thực thể YHCT (ZP/ZF/ZB) khi >= 2/{len(YHCT_MEMBERS)} LLM đoán trùng biên; nhãn theo đa số."}
 # nhãn của guwen-ner → nhãn hiển thị
 GUWEN_NER_LABELS = {"NOUN_OTHER": "NOUN", "NOUN_BOOKNAME": "BOOK"}
 
@@ -291,9 +298,9 @@ class Pipeline:
         cfg = NER_MODELS[name]
         if cfg.get("vote"):
             # nạp thành viên ngoài khoá (mỗi lần gọi self.tagger tự lấy khoá)
-            members = [(self.tagger(m), simp) for m, simp in VOTE_MEMBERS]
+            members = [(self.tagger(m), simp) for m, simp in cfg["members"]]
             with self._lock:
-                return self._taggers.setdefault(name, VoteTagger(members, VOTE_MIN))
+                return self._taggers.setdefault(name, VoteTagger(members, cfg["min_votes"]))
         with self._lock:
             if name not in self._taggers:
                 if cfg.get("llm"):

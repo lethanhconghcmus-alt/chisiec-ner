@@ -37,6 +37,9 @@ PROVIDERS = {
              "env": "GROQ_API_KEY", "file": "groq_key", "workers": 2},
     "hf": {"url": "https://router.huggingface.co/v1/chat/completions",
            "env": "HF_TOKEN", "file": None, "workers": 4},
+    # một key cho nhiều model mở (Qwen / DeepSeek / GLM) — dùng cho NER YHCT
+    "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions",
+                   "env": "OPENROUTER_API_KEY", "file": "openrouter_key", "workers": 3},
 }
 
 # extra: tham số riêng của từng model (tắt chế độ "suy nghĩ" để trả lời thẳng định dạng)
@@ -47,6 +50,16 @@ LLM_MODELS = {
     "llm-groq-qwen3.8-27b": {"name": "Qwen3.8-27B (Groq) · few-shot", "provider": "groq",
                              "model": "qwen/qwen3.8-27b", "extra": {"reasoning_effort": "none"},
                              "desc": "Qwen3.8-27B trên Groq, few-shot, gói miễn phí"},
+    # ── NER Y học cổ truyền (YHCT): 3 nhãn ZP / ZF / ZB, xem YHCT_* bên dưới ──────────
+    "llm-yhct-deepseek-v4-flash": {"name": "DeepSeek V4 Flash · YHCT", "provider": "openrouter", "domain": "yhct",
+                                   "model": "deepseek/deepseek-v4-flash", "extra": {"reasoning": {"enabled": False}},
+                                   "desc": "DeepSeek V4 Flash qua OpenRouter, few-shot, NER YHCT (ZP/ZF/ZB)"},
+    "llm-yhct-qwen3.6-27b": {"name": "Qwen3.6-27B · YHCT", "provider": "openrouter", "domain": "yhct",
+                             "model": "qwen/qwen3.6-27b", "extra": {"reasoning": {"enabled": False}},
+                             "desc": "Qwen3.6-27B qua OpenRouter, few-shot, NER YHCT (ZP/ZF/ZB)"},
+    "llm-yhct-glm-4.7-flash": {"name": "GLM-4.7 Flash · YHCT", "provider": "openrouter", "domain": "yhct",
+                               "model": "z-ai/glm-4.7-flash", "extra": {"reasoning": {"enabled": False}},
+                               "desc": "GLM-4.7 Flash qua OpenRouter, few-shot, NER YHCT (ZP/ZF/ZB)"},
     # Tài khoản HF hiện hết credit Inference Providers → tắt; bỏ comment khi có credit.
     # "llm-hf-qwen3.6-27b": {"name": "Qwen3.6-27B (HF) · few-shot", "provider": "hf",
     #                        "model": "Qwen/Qwen3.6-27B",
@@ -88,6 +101,32 @@ FEW_SHOT = [
      "{節制|TITLE}{鄭松|PER}率文武就{青威|LOC}奉迎{聖駕|ORG}雅樂偕行赴京.{四月十六日|DTM}帝登正殿受百官朝賀."),
 ]
 
+# ── NER Y học cổ truyền: ZP vị thuốc · ZF phương thuốc · ZB bệnh/chứng/triệu chứng ──────
+YHCT_TYPES = ("ZP", "ZF", "ZB")
+YHCT_PROMPT = """你是中醫古籍命名實體標註專家。
+請在原文中用 {實體|類型} 標出所有命名實體，類型只能是：
+ZB 病證症：中醫病名、證候、症狀體徵三者合為一類（如：金瘡、瘧疾、傷寒、水腫、脾胃虛弱、陰虛火旺、煩滿、頭痛、咳嗽、自汗）；
+ZF 方劑名（如：當歸散、小柴胡湯、四物湯）；
+ZP 中藥/藥材名（如：當歸、人參、甘草、白朮）。
+規則：方劑名整體標為 ZF（「當歸散」整體為 ZF，不再另標其中的「當歸」）；劑量、炮製法、服法、人名、地名、書名、經脈臟腑名一律不標；
+「病」「證」「症」「熱」「痛」等單字泛稱與「此病」「諸證」等泛指不標，只標具體名稱。
+要求：逐字照抄原文，不增刪、不改字、不加標點、不解釋；只在實體兩側加 { 和 |類型}。沒有實體就原樣輸出。"""
+YHCT_FEW_SHOT = [
+    ("傷寒頭痛發熱惡寒，宜麻黃湯主之。",
+     "{傷寒|ZB}{頭痛|ZB}{發熱|ZB}{惡寒|ZB}，宜{麻黃湯|ZF}主之。"),
+    ("脾胃虛弱，食少便溏，用人參白朮茯苓甘草。",
+     "{脾胃虛弱|ZB}，{食少|ZB}{便溏|ZB}，用{人參|ZP}{白朮|ZP}{茯苓|ZP}{甘草|ZP}。"),
+    ("瘧疾寒熱往來，小柴胡湯加常山。",
+     "{瘧疾|ZB}{寒熱往來|ZB}，{小柴胡湯|ZF}加{常山|ZP}。"),
+    ("四物湯治血虛，用當歸川芎白芍熟地黃各三錢。",
+     "{四物湯|ZF}治{血虛|ZB}，用{當歸|ZP}{川芎|ZP}{白芍|ZP}{熟地黃|ZP}各三錢。"),
+    ("凡煎藥須用文火，去滓温服。", "凡煎藥須用文火，去滓温服。"),
+]
+DOMAINS = {
+    "su": {"types": TYPES, "prompt": SYSTEM_PROMPT, "few_shot": FEW_SHOT},  # Đại Việt sử ký toàn thư (PER/LOC/…)
+    "yhct": {"types": YHCT_TYPES, "prompt": YHCT_PROMPT, "few_shot": YHCT_FEW_SHOT},
+}
+
 ENT_RE = re.compile(r"\{([^{}|]+)\|([A-Z]+)\}")
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 
@@ -119,15 +158,17 @@ _cache = _Cache(CACHE_PATH)
 def _call(model_id: str, text: str) -> str:
     cfg = LLM_MODELS[model_id]
     prov = PROVIDERS[cfg["provider"]]
-    key = f"{cfg['provider']}/{cfg['model']}\t{text}"
+    dom = DOMAINS[cfg.get("domain", "su")]
+    key = f"{cfg['provider']}/{cfg['model']}\t{text}" if "domain" not in cfg \
+        else f"{cfg['provider']}/{cfg['model']}\t{cfg['domain']}\t{text}"  # khoá cũ (miền sử) giữ nguyên
     cached = _cache.get(key)
     if cached is not None:
         return cached
     api_key = provider_key(cfg["provider"])
     if not api_key:
         raise LLMError(f"Chưa có key cho {cfg['provider']} (biến {prov['env']} hoặc ~/.config/chisiec-ner/)")
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    for src, tgt in FEW_SHOT:
+    messages = [{"role": "system", "content": dom["prompt"]}]
+    for src, tgt in dom["few_shot"]:
         messages += [{"role": "user", "content": src}, {"role": "assistant", "content": tgt}]
     messages.append({"role": "user", "content": text})
     body = {"model": cfg["model"], "messages": messages, "temperature": 0,
@@ -154,7 +195,7 @@ def _call(model_id: str, text: str) -> str:
     return out
 
 
-def align(text: str, output: str) -> List[str]:
+def align(text: str, output: str, types=TYPES) -> List[str]:
     """{thực thể|NHÃN} trong câu trả lời → nhãn BIO trên `text`.
 
     LLM có thể chép sai vài chữ, nên mỗi thực thể được tìm lại trong `text` theo thứ tự,
@@ -162,7 +203,7 @@ def align(text: str, output: str) -> List[str]:
     labels, pos = ["O"] * len(text), 0
     for m in ENT_RE.finditer(output):
         surface, typ = m.group(1), m.group(2)
-        if typ not in TYPES:
+        if typ not in types:
             continue
         i = text.find(surface, pos)
         if i < 0:
@@ -176,10 +217,11 @@ def align(text: str, output: str) -> List[str]:
 
 def make_tag_fn(model_id: str):
     workers = PROVIDERS[LLM_MODELS[model_id]["provider"]]["workers"]
+    types = DOMAINS[LLM_MODELS[model_id].get("domain", "su")]["types"]
 
     def tag(texts: List[str]) -> List[List[str]]:
         with ThreadPoolExecutor(workers) as ex:
             outputs = list(ex.map(lambda t: _call(model_id, t), texts))
-        return [align(t, o) for t, o in zip(texts, outputs)]
+        return [align(t, o, types) for t, o in zip(texts, outputs)]
 
     return tag

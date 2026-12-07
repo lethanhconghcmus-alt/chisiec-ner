@@ -63,6 +63,11 @@
     <div class="controls">
       <button id="run">Phân tích</button>
       <div class="group"><b>Ngắt câu</b><select id="seg"></select></div>
+      <div class="group"><b>Lĩnh vực</b>
+        <select id="domain" title="Hán cổ sử (PER/LOC/ORG/DTM/TITLE) hoặc Y học cổ truyền (ZP vị thuốc / ZF phương thuốc / ZB bệnh-chứng-triệu chứng)">
+          <option value="su">Sử Hán cổ</option>
+          <option value="yhct">Y học cổ truyền</option>
+        </select></div>
       <div class="group" id="models"><b>NER</b></div>
       <label title="GuwenBERT có vocab giản thể — ~24% chữ phồn thể DVSKTT thành [UNK]. Đổi từng chữ phồn → giản thể trước khi đưa vào NER (hiển thị vẫn là chữ gốc). guwen-ner luôn đổi.">
         <input type="checkbox" id="simp"> Đổi phồn → giản thể trước NER</label>
@@ -99,8 +104,11 @@
 
 <script>
 const TYPES = { PER: "Nhân danh", LOC: "Địa danh", ORG: "Tổ chức", DTM: "Thời gian", TITLE: "Chức quan",
-                NOUN: "Tên riêng (guwen-ner)", BOOK: "Tên sách (guwen-ner)" };
+                NOUN: "Tên riêng (guwen-ner)", BOOK: "Tên sách (guwen-ner)",
+                ZP: "Vị thuốc", ZF: "Phương thuốc", ZB: "Bệnh · chứng · triệu chứng" };
 const GOLD_TYPES = ["PER", "LOC", "ORG", "DTM", "TITLE"];
+const YHCT_TYPES = ["ZP", "ZF", "ZB"];
+const domainOf = () => $("#domain").value;   // "su" = Hán cổ sử · "yhct" = Y học cổ truyền
 const $ = s => document.querySelector(s);
 let info = null, result = null, tab = "sents", hidden = new Set(), HV = {}, onlyDiff = false;
 const evalRows = new Map();  // "seg|model" → kết quả chấm
@@ -155,7 +163,8 @@ function highlight(text, ents, others = null, ruby = false) {
 function renderLegend() {
   const counts = {};
   Object.values(result.results).forEach(R => R.forEach(ents => ents.forEach(e => counts[e.label] = (counts[e.label] || 0) + 1)));
-  const shown = Object.keys(TYPES).filter(t => counts[t] || GOLD_TYPES.includes(t));
+  const base = domainOf() === "yhct" ? YHCT_TYPES : GOLD_TYPES;
+  const shown = Object.keys(TYPES).filter(t => counts[t] || base.includes(t));
   $("#legend").innerHTML = shown.map(t =>
     `<label><input type="checkbox" data-type="${t}" ${hidden.has(t) ? "" : "checked"}>
        <span style="background:var(--${t})">${t}</span> ${TYPES[t]} (${counts[t] || 0})</label>`).join("") +
@@ -220,6 +229,7 @@ const pct = x => (x * 100).toFixed(1);
 function renderEval() {
   const v = $("#view");
   v.className = ""; $("#legend").hidden = true;
+  if (domainOf() === "yhct") { v.innerHTML = `<p class="empty">Chưa có true label YHCT để chấm. Dùng tab “So sánh theo câu” hoặc “Bảng thực thể”.</p>`; return; }
   const rows = [...evalRows.values()];
   const bestF = k => Math.max(...rows.map(r => r[k].f1));
   const types = rows[0] ? Object.keys(rows[0].per_type) : [];
@@ -352,6 +362,10 @@ function goldMatches(inputRaw) {
 
 function renderGold() {
   const v = $("#gold-view");
+  if (domainOf() === "yhct") {
+    v.innerHTML = `<p class="empty">Chưa có true label cho Y học cổ truyền. Kết quả hiện là nhãn do LLM dự đoán (voting 2/3 nếu chọn), cần kiểm tay trước khi dùng làm gold.</p>`;
+    return;
+  }
   const inputRaw = [...$("#input").value].filter(ch => !PUNCT.test(ch)).join("");
   const matches = result && !showPicker ? goldMatches(inputRaw) : [];
   if (!matches.length) {
@@ -418,6 +432,18 @@ $("#input").addEventListener("paste", e => {
 
 // ── Khởi động ───────────────────────────────────────────────────────────────
 const DEFAULT_MODELS = ["guwenbert-crf-tq", "sikubert-crf-dvsktt"];
+const DEFAULT_YHCT = ["vote-yhct"];   // nếu chưa có: chọn tất cả LLM YHCT có key
+
+// danh sách model NER theo lĩnh vực đang chọn
+function renderModels(keep = null) {
+  const dom = domainOf(), list = info.models.filter(m => (m.domain || "su") === dom);
+  const want = keep || (dom === "yhct" ? (list.some(m => DEFAULT_YHCT.includes(m.id)) ? DEFAULT_YHCT : list.map(m => m.id)) : DEFAULT_MODELS);
+  document.querySelectorAll("#models label").forEach(l => l.remove());
+  $("#models").insertAdjacentHTML("beforeend", list.length ? list.map(m =>
+    `<label title="${esc(m.desc)}"><input type="checkbox" value="${m.id}" ${want.includes(m.id) ? "checked" : ""}> ${esc(m.name)}</label>`).join("")
+    : `<span class="status">Chưa có model ${dom === "yhct" ? "YHCT — đặt OPENROUTER_API_KEY hoặc file ~/.config/chisiec-ner/openrouter_key rồi chạy lại server" : ""}</span>`);
+}
+$("#domain").onchange = () => { result = null; hidden.clear(); renderModels(); $("#legend").innerHTML = ""; $("#timing").textContent = ""; render(); renderGold(); };
 Promise.all([
   fetch("/api/info").then(r => r.json()),
   fetch("/static/hanviet.json").then(r => r.json()).catch(() => ({})),
@@ -425,12 +451,12 @@ Promise.all([
 ]).then(([i, hv]) => {
   info = i; HV = hv;
   $("#seg").innerHTML = i.segmenters.map(s => `<option value="${s.id}" title="${esc(s.desc)}">${esc(s.name)}</option>`).join("");
-  $("#models").insertAdjacentHTML("beforeend", i.models.map(m =>
-    `<label title="${esc(m.desc)}"><input type="checkbox" value="${m.id}" ${DEFAULT_MODELS.includes(m.id) ? "checked" : ""}> ${esc(m.name)}</label>`).join(""));
+  renderModels();
   $("#status").textContent = `Thiết bị: ${i.device} · model nạp khi dùng lần đầu`;
   render(); renderGold();
   // link chia sẻ: ?manual=<id đoạn true label>&seg=…&models=guwenbert-crf-tq,sikubert-crf-dvsktt&hv=ruby
   const q = new URLSearchParams(location.search);
+  if (q.get("domain")) { $("#domain").value = q.get("domain"); renderModels(); }
   if (q.get("seg")) $("#seg").value = q.get("seg");
   if (q.get("hv")) $("#hvmode").value = q.get("hv");
   if (q.get("simp")) $("#simp").checked = q.get("simp") === "1";

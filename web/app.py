@@ -72,7 +72,8 @@ def info():
     return {
         "device": str(DEVICE),
         "segmenters": [{"id": k, "name": v["name"], "desc": v["desc"]} for k, v in SEGMENTERS.items()],
-        "models": [{"id": k, "name": v["name"], "desc": v["desc"]} for k, v in NER_MODELS.items()],
+        "models": [{"id": k, "name": v["name"], "desc": v["desc"], "domain": v.get("domain", "su")}
+                   for k, v in NER_MODELS.items()],
     }
 
 
