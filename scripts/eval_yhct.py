@@ -51,7 +51,14 @@ def call(model, text, url):
             r = urllib.request.Request(url + "/api/analyze", json.dumps(
                 {"text": text, "segmenter": "none", "models": [model]}).encode(), {"content-type": "application/json"})
             d = json.load(urllib.request.urlopen(r, timeout=300))
-            return [[e["start"], e["end"], e["label"]] for e in d["results"][model][0]]
+            # pipeline tách câu ở 。！？； nên kết quả là danh sách theo từng câu: cộng dồn offset về văn bản gốc
+            out, off = [], 0
+            for sent, ents in zip(d["sentences"], d["results"][model]):
+                out += [[e["start"] + off, e["end"] + off, e["label"]] for e in ents]
+                off += len(sent)
+            if "".join(d["sentences"]) != text:
+                return None
+            return out
         except Exception:
             time.sleep(2)
     return None
